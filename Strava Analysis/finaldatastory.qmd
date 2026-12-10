@@ -1,0 +1,330 @@
+---
+title: "Am I Actually Getting Faster?"
+subtitle: "Exploring My Strava Running Data, 2023–2026"
+author: "Sheena Bennett"
+date: today
+format: pdf
+bibliography: references.bib
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+# Load packages
+library(tidyverse)
+library(janitor)
+library(lubridate)
+library(testthat)
+library(knitr)
+library(here)
+```
+
+```{r}
+# Reading in my data
+strava <- read_csv(
+  here("data", "activities.csv"),
+  show_col_types = FALSE
+)
+
+# Standardize column names
+strava_clean <- strava |>
+  clean_names()
+
+# Prepare the dataset for analysis
+strava_runs <- strava_clean |>
+
+  # Keep only running activities
+  filter(activity_type == "Run") |>
+
+  mutate(
+    # Convert distance from metres to kilometres
+    distance_km = as.numeric(distance_18) / 1000,
+
+    # Convert moving time from seconds to minutes
+    moving_time_min = as.numeric(moving_time) / 60,
+
+    # Convert activity dates and extract the year
+    activity_date = mdy_hms(activity_date, quiet = TRUE),
+    year = year(activity_date),
+
+    # Calculate average pace in minutes per kilometre
+    pace_min_km = moving_time_min / distance_km,
+
+    # Split runs into short and long at 7 km
+    distance_category = case_when(
+      distance_km < 7 ~ "Short (under 7 km)",
+      distance_km >= 7 ~ "Long (7 km or more)"
+    ),
+
+    # Flag paces that aren't realistic for me
+    # (under 4 min/km = GPS error, over 9 min/km = walking or forgot to stop)
+    unrealistic_pace = pace_min_km < 4 | pace_min_km > 9
+  )
+
+# Keep only runs with realistic paces for the analysis
+strava_runs_analysis <- strava_runs |>
+  filter(unrealistic_pace == FALSE)
+```
+
+```{r}
+# Tests
+
+test_that("No running activities were lost in cleaning", {
+  original_runs <- strava_clean |>
+    filter(activity_type == "Run")
+  expect_equal(nrow(original_runs), nrow(strava_runs))
+})
+
+test_that("Distances and moving times are positive and not missing", {
+  expect_true(all(strava_runs$distance_km > 0))
+  expect_true(all(strava_runs$moving_time_min > 0))
+  expect_false(any(is.na(strava_runs$distance_km)))
+  expect_false(any(is.na(strava_runs$moving_time_min)))
+})
+
+test_that("Pace is calculated correctly", {
+  expect_equal(
+    strava_runs$pace_min_km,
+    strava_runs$moving_time_min / strava_runs$distance_km
+  )
+})
+
+test_that("All activity dates were converted", {
+  expect_false(any(is.na(strava_runs$activity_date)))
+})
+
+test_that("All runs are from 2023 to 2026", {
+  expect_true(all(strava_runs$year >= 2023 & strava_runs$year <= 2026))
+})
+
+test_that("There are no duplicate activities", {
+  expect_equal(n_distinct(strava_runs$activity_id), nrow(strava_runs))
+})
+
+test_that("Every run has a distance category", {
+  expect_false(any(is.na(strava_runs$distance_category)))
+})
+
+test_that("Less than 10% of runs were removed as unrealistic", {
+  expect_true(mean(strava_runs$unrealistic_pace) < 0.10)
+})
+```
+
+# Introduction
+
+In Milestone 2, I found that my average running pace got faster between 2023 and 2026. But over the same years, I also changed the kinds of runs I did. In 2023 I was training for a longer-distance event, so I did a lot of long runs. After that, I mostly did shorter runs in 2024 and 2025 because I enjoyed them more. Since shorter runs are usually faster, I started to wonder if I actually got faster, or if it only looks that way because I switched to shorter runs.
+
+My question for this data story is:
+
+**Between 2023 and 2026, did my running pace get faster within the same kind of run, or does the improvement mostly come from doing (and recording) different kinds of runs?**
+
+To answer this, I compare short runs with short runs and long runs with long runs. If my short runs in 2026 are faster than my short runs in 2023, that suggests a real change in my running. If the improvement mostly goes away once I compare similar runs, then the change mostly comes from the mix of runs. Either way, my data cannot tell me *why* my pace changed.
+
+Although this question is specific to my personal data, it raises a broader question about what fitness app data can and can't tell us about people. For instance, Strava data is now used outside of the app. Indeed, Strava shares anonymized data with city planners through a service called Strava Metro [@robinson2024].In Milestone 1, I thought about how Strava data could be combined with neighbourhood data to study access to green space, like the trails I now run on in Stanley Park and Pacific Spirit Regional Park. But my own data made me realize how much it depends on what people choose to record. In 2023, I recorded almost every run because I was training for an event. After that, I only recorded some of them. If someone only looked at my Strava data, it would look like I ran a lot less after 2023, even though I didn't always record my runs. If this happens for many people, an average from app data can change even when people's behaviour hasn't.
+
+# Data
+
+This dataset is my personal Strava activity history [@strava]. I downloaded it from my Strava account settings as `activities.csv`. The original file has 165 activities, and 114 of them are runs from 2023 to 2026. Each row is one activity that I recorded and uploaded.
+
+It's important to remember that this data wasn't made for research. Strava decides what information is recorded and how things like "moving time" are calculated. My phone or watch measures distance using GPS, which isn't always accurate. And I decided which runs to record in the first place. Strava is a social app for tracking workouts, so it isn't a complete record of all my running.
+
+Interestingly, Strava is also a form of social media. Other users can see my activities, comment on them, and give "kudos," which is similar to a "like" on Facebook or Instagram. Many people also share screenshots of their Strava activities on other social media platforms. Erving Goffman [-@goffman1959] comes to mind here. He described how people manage the impressions they give to others, presenting a "front stage" version of themselves to an audience while keeping other parts "backstage." In a way, posting a run can be a form of this impression management. Additionally, it can also be a way to hold oneself accountable, since I know other people might see (and maybe judge) whether I'm running, how far, and how fast. In this way, I speculate that Strava data may not just be an isolated record of exercise because it is also shaped by what people want others to see. In this sense, recorded runs are the "front stage" of my running, while the runs I didn't record stay "backstage" and are missing from my data. Someone might be more likely to record a fast run than a slow one, or to record runs more often while training for an event.
+
+This affects how I can use the data in a few ways:
+
+- Recorded runs aren't the same as all runs: In 2023 I recorded almost every run because I was training for an event. In later years I didn't record as consistently, so fewer runs in the data may just mean more of my running stayed "backstage."
+- Pace is based on moving time: This depends on how Strava decides when I stopped moving.
+- My routes changed: I moved to Vancouver in July 2026, so my routes, hills and weather changed. But this only affects the last few months of my data. Since my pace was already improving in 2024 and 2025, moving can't explain all of the change.
+
+The data also leaves out a lot, such as the runs I kept "backstage," how hard a run felt, whether it was meant to be an easy run, the weather, how much I slept, and everything else in my life that affected whether I went running.
+
+# Methods
+
+I used R [@citeR] for all of my analysis. I used the `tidyverse` [@tidyverse] to clean the data and make graphs, `janitor` [@janitor] to clean the column names, `lubridate` [@lubridate] for the dates, `testthat` [@testthat] for the tests, `knitr` [@knitr] for the tables, and `here` [@here] to find my data file. My workflow follows @tellingstories.
+
+My cleaning code is at the start of this document and builds on what I did in Milestone 2. For this project, I decided a run is "clean" if:
+
+1. Strava labels it as a "Run"
+2. its distance and moving time are positive and not missing
+3. its date converts properly
+4. its pace is realistic for me (between 4 and 9 minutes per km)
+
+The last rule is new. In Milestone 2, I noticed a few runs from 2023 with paces that can't be right. One was about 3.5 minutes per km, which is faster than any race I've ever run, so it's probably a GPS error. A few others were over 11 minutes per km, which means I was probably walking or forgot to stop my watch. This rule removed 4 runs, so I had 110 runs for my analysis.
+
+Pace is shown in decimal minutes per km. For example, 6.50 min/km means 6.5 minutes, or 6 minutes and 30 seconds per km.
+
+I also changed how I split short and long runs. In Milestone 2 I used 5 miles (8.05 km), but one of my most common routes is about 8.06 to 8.09 km. This meant almost the same run could end up as "short" or "long" depending on small GPS differences. I now use 7 km instead, because it falls between my usual shorter routes (about 3.2 and 5.7 km) and my longer routes (about 8.1 and 12.9 km). You can see this in the histogram in Appendix A.
+
+Here are all the decisions I made that changed the data:
+
+| Decision | What I did | Why |
+|---|---|---|
+| Which activities | Kept only activities labelled "Run" | Walks, bike rides and weight training are different activities |
+| Which distance column | Used distance in metres and converted to km | Strava exports distance twice, and the metres column is more precise |
+| Which time | Used moving time, not elapsed time | Moving time doesn't count stops like traffic lights |
+| Unrealistic paces | Removed runs faster than 4 or slower than 9 min/km | These are probably GPS errors, walks, or times I forgot to stop my watch |
+| Short vs. long | Split runs at 7 km | 7 km falls in a gap between my usual routes |
+| Years | Used 2023 to 2026 | These are all the years in my Strava data |
+
+# Results
+
+First, I looked at how many runs I recorded in each category each year.
+
+```{r}
+strava_runs_analysis |>
+  count(year, distance_category) |>
+  pivot_wider(names_from = distance_category, values_from = n, values_fill = 0) |>
+  kable(caption = "Number of recorded runs by year and distance category")
+```
+
+I also made a scatter plot to see how the distance of my runs changed over time.
+
+```{r}
+strava_runs_analysis |>
+  ggplot(aes(x = activity_date, y = distance_km)) +
+  geom_point(alpha = 0.6, colour = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, colour = "darkred") +
+  geom_hline(yintercept = 7, linetype = "dashed") +
+  theme_minimal() +
+  labs(
+    title = "Distance of my runs over time",
+    x = "Date",
+    y = "Distance (km)"
+  )
+```
+
+This scatter plot shows that the distances of my recorded runs changed between 2023 and 2026. In 2023, my runs varied a lot in distance, with several longer than 10 km. In 2024 and especially 2025, most of my recorded runs were shorter, although longer runs became more common again in 2026. The regression line suggests a slight overall decrease in distance, but this change was not consistent across all four years. My pace was most consistent in 2025 and 2026 (see the graph below), but my distances were similar in both 2024 and 2025, so similar distances can't fully explain why my pace became more consistent. These patterns show why it is important to account for distance when looking at changes in my running pace.
+
+To account for this, the graph below compares short runs with short runs and long runs with long runs.
+
+```{r}
+#| fig-cap: "Each dot is one run. The boxes show the middle half of runs in each year, and the line in each box is the median. Runs with unrealistic paces are not shown."
+strava_runs_analysis |>
+  ggplot(aes(x = factor(year), y = pace_min_km)) +
+  geom_boxplot(outlier.shape = NA, fill = "grey90") +
+  geom_jitter(width = 0.15, alpha = 0.6, colour = "steelblue") +
+  facet_wrap(~ distance_category) +
+  theme_minimal() +
+  labs(
+    title = "Running pace by year, within each distance category",
+    x = "Year",
+    y = "Average pace (min/km), lower is faster"
+  )
+```
+
+I chose this graph instead of the scatterplot from Milestone 2 because my question is about comparing similar runs. Splitting short and long runs into separate panels means I'm comparing runs of a similar length each year. I also added every run as a dot so it's easy to see when a box is based on only a few runs.
+
+```{r}
+strava_runs_analysis |>
+  summarise(
+    runs = n(),
+    median_pace = round(median(pace_min_km), 2),
+    .by = c(distance_category, year)
+  ) |>
+  arrange(distance_category, year) |>
+  kable(
+    col.names = c("Distance category", "Year", "Runs", "Median pace (min/km)"),
+    caption = "Median pace by year and distance category"
+  )
+```
+
+My short runs went from a median pace of 6.50 min/km (6:30 per km) in 2023 to 5.82 min/km (5:49 per km) in 2026, which is about 41 seconds per km faster. My long runs went from 6.60 (6:36 per km) to 5.97 min/km (5:58 per km), which is about 38 seconds per km faster. Interestingly, I actually did a higher share of long runs in 2026 (45%) than in 2023 (34%). This means the improvement between 2023 and 2026 can't be explained by me doing more short runs.
+
+The comparison between 2023 and 2026 is the most reliable, because I have a decent number of runs in both categories in those years. I only have 3 long runs in 2024 and none in 2025, so I can't say much about my long runs in those years.
+
+# How sure can I be?
+
+Looking at the spread of the dots is just as important as looking at the medians. In 2023 and 2024, my short-run paces were very spread out, so small differences between those years could just be normal day-to-day variation. In 2025 and 2026, my paces were much more consistent. The change I'm most confident about is that both my short and long runs were faster in 2026 than in 2023. I'm not confident about changes between years that are close together, like 2025 and 2026.
+
+There are also other possible explanations that my data can't rule out:
+
+- Different devices or settings: A new phone or watch, or a change in auto-pause settings, could change my recorded distance and moving time.
+- Which runs I recorded: If I mostly recorded runs that felt good after 2023, then the later years might just show my better days. I can't check this, because the runs I didn't record aren't in the data.
+- Things that aren't measured: During these years I started lifting weights more, took more rest between runs, and enjoyed running more once I stopped training for an event. None of this is in my data.
+
+# Conclusion
+
+My data supports a fairly modest claim: **in the runs I recorded, both my short and long runs were faster in 2026 than in 2023, by about 40 seconds per km.** I expected the change in the mix of runs to explain part of the improvement I found in Milestone 2, but in 2026 I actually did more long runs than in 2023, so the improvement isn't just from doing shorter runs.
+
+What my data can't tell me is *why* this happened. It could be because I got fitter, lifted weights, rested more, changed devices, or recorded different kinds of runs. 
+
+I think this is an interesting finding on its own. My data shows real changes in my running, but it also shows my habits around recording. I recorded more when I was training for an event and less when I was running for fun. My recorded runs reflect the "front stage" of what I chose to share, rather than all of my running.
+
+This matters for anyone using this kind of data, including city planners who use Strava data to decide where to improve trails, paths and other public spaces. If other people record their activities the way I did, the data might over-represent people who are training for something, or who are proud of their stats, and under-represent beginners and casual runners who may not track their runs at all. It might also favour scenic routes that people like to post over everyday streets that people run on but don't share. And since using Strava takes a phone or watch and the time to exercise regularly, some neighbourhoods may look less active simply because fewer people there use the app. If planners rely only on this data, they could end up investing in places that are already well-served. My data can't show whether this is actually happening, but it shows why it's important to ask who and what is missing from app data before using it to make decisions about public spaces.
+
+# References
+
+::: {#refs}
+:::
+
+\newpage
+
+# Appendix
+
+## A. Distribution of run distances
+
+```{r}
+strava_runs_analysis |>
+  ggplot(aes(x = distance_km)) +
+  geom_histogram(binwidth = 0.5, fill = "steelblue", colour = "white") +
+  geom_vline(xintercept = 7, linetype = "dashed") +
+  theme_minimal() +
+  labs(
+    title = "Distribution of run distances",
+    x = "Distance (km)",
+    y = "Number of runs"
+  )
+```
+
+My runs are grouped around a few common distances. The dashed line shows my 7 km cut-off, which falls in a gap between these groups.
+
+## B. Distribution of pace by year
+
+```{r}
+strava_runs_analysis |>
+  ggplot(aes(x = factor(year), y = pace_min_km)) +
+  geom_violin(fill = "grey90") +
+  geom_jitter(width = 0.1, alpha = 0.5, colour = "steelblue") +
+  theme_minimal() +
+  labs(
+    title = "Distribution of pace by year (all runs)",
+    x = "Year",
+    y = "Average pace (min/km), lower is faster"
+  )
+```
+
+The violin plot shows the shape of my paces each year. Wider parts mean more runs at that pace.
+
+## C. Correlation table
+
+```{r}
+strava_runs_analysis |>
+  select(
+    Year = year,
+    `Distance (km)` = distance_km,
+    `Moving time (min)` = moving_time_min,
+    `Pace (min/km)` = pace_min_km
+  ) |>
+  cor() |>
+  round(2) |>
+  kable(caption = "Correlations between the main variables")
+```
+
+Correlations go from -1 to 1. A negative correlation between year and pace means my pace got lower (faster) in later years. Distance and moving time are strongly correlated because longer runs take more time. The correlation between year and pace is -0.53, which is moderately strong, so my pace got faster over time.
+
+
+## D. Regression table
+
+```{r}
+pace_model <- lm(pace_min_km ~ year + distance_km, data = strava_runs_analysis)
+
+summary(pace_model)$coefficients |>
+  round(3) |>
+  kable(caption = "Linear regression of pace on year and distance")
+```
+
+This regression looks at how my pace changed each year while keeping distance the same. The `year` row shows the average change in pace per year for runs of the same distance (a negative number means faster). The `distance_km` row shows how much my pace changed for each extra kilometre. This only describes my recorded runs and doesn't show what caused the change.
+
+In my data, the year estimate is -0.216, which means that for runs of the same distance, my pace got about 13 seconds per km faster each year. The distance_km estimate is 0.042, so each extra kilometre was about 2.5 seconds per km slower.
